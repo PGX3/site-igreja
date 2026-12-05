@@ -254,6 +254,8 @@ Route::prefix('admin')->name('admin.')->middleware('auth')->group(function () {
         Route::resource('usuarios', UserController::class)->except(['show']);
         Route::post('usuarios/{usuario}/senha', [UserController::class, 'alterarSenha'])->name('usuarios.senha');
         Route::resource('cultos', CultoController::class);
+        Route::post('cultos/{culto}/excecoes', [CultoController::class, 'salvarExcecao'])->name('cultos.excecoes.store');
+        Route::delete('cultos/{culto}/excecoes/{excecao}', [CultoController::class, 'removerExcecao'])->name('cultos.excecoes.destroy');
         Route::resource('eventos', EventoController::class);
         Route::post('pregacoes/importar-youtube', [PregacaoController::class, 'importarYoutube'])->name('pregacoes.importar-youtube');
         Route::post('pregacoes/{pregacao}/cortes', [PregacaoCorteController::class, 'store'])->name('pregacoes.cortes.store');

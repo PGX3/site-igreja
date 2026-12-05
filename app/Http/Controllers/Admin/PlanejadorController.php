@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Culto;
+use App\Models\CultoExcecao;
 use App\Models\Escala;
 use App\Models\Evento;
 use App\Models\Grupo;
+use App\Services\CultoOcorrencias;
 use App\Services\InterpretadorLista;
 use App\Services\InterpretadorRestricoes;
 use App\Services\SugestorEscala;
@@ -102,8 +104,12 @@ class PlanejadorController extends Controller
             ->whereBetween('data', [$inicio->toDateString(), $fim->toDateString()])
             ->get();
 
+        $excecoes = CultoOcorrencias::excecoes($inicio, $fim);
+
         foreach ($escalas as $e) {
-            $rows[$prefixo.$this->key($e->data, $e->culto_id, $e->evento_id)] = $marcar($this->rowFromEscala($e, $funcoes->all()));
+            $rows[$prefixo.$this->key($e->data, $e->culto_id, $e->evento_id)] = $marcar(
+                $this->rowFromEscala($e, $funcoes->all()) + ['aviso' => $this->avisoSemCulto($e, $excecoes)]
+            );
         }
 
         if (! $comVazias) {
@@ -111,22 +117,21 @@ class PlanejadorController extends Controller
         }
 
         // Candidatos: cultos (recorrentes por dia da semana), menos os que o grupo não escala.
+        // Dia sem culto não vira linha e culto remarcado aparece na data nova.
         // Escalas já criadas aparecem sempre (vieram do bloco acima).
         $cultosSemEscala = $grupo->cultosSemEscala->pluck('id')->all();
         foreach (Culto::where('ativo', true)->whereNotIn('id', $cultosSemEscala)->get() as $culto) {
-            $alvo = $this->diasPt[$culto->dia_semana] ?? null;
-            if ($alvo === null) {
-                continue;
-            }
-            $d = $inicio->copy();
-            while ($d->lte($fim)) {
-                if ((int) $d->dayOfWeek === $alvo) {
-                    $k = $prefixo.$this->key($d, $culto->id, null);
-                    if (! isset($rows[$k])) {
-                        $rows[$k] = $marcar($this->rowVazia($d, $culto->id, null, $culto->nome, $funcoes));
-                    }
+            foreach (CultoOcorrencias::entre($culto, $inicio, $fim, $excecoes) as $ocorrencia) {
+                if ($ocorrencia['cancelado']) {
+                    continue;
                 }
-                $d->addDay();
+                $k = $prefixo.$this->key($ocorrencia['data'], $culto->id, null);
+                if (! isset($rows[$k])) {
+                    $rows[$k] = $marcar(
+                        $this->rowVazia($ocorrencia['data'], $culto->id, null, $culto->nome, $funcoes)
+                        + ['aviso' => $ocorrencia['remarcado'] ? 'Remarcado de '.$ocorrencia['original']->format('d/m') : null]
+                    );
+                }
             }
         }
 
@@ -398,6 +403,23 @@ class PlanejadorController extends Controller
         }
 
         return back()->with('success', 'Planejamento salvo!');
+    }
+
+    /** Escala que ficou num dia em que o culto foi cancelado ou saiu dali. */
+    private function avisoSemCulto(Escala $e, Collection $excecoes): ?string
+    {
+        if (! $e->culto_id) {
+            return null;
+        }
+
+        $excecao = $excecoes->first(fn (CultoExcecao $x) => $x->culto_id === $e->culto_id && $x->data->isSameDay($e->data));
+
+        return match (true) {
+            ! $excecao => null,
+            $excecao->cancelado => 'Sem culto neste dia',
+            $excecao->nova_data && ! $excecao->nova_data->isSameDay($e->data) => 'Culto remarcado para '.$excecao->nova_data->format('d/m'),
+            default => null,
+        };
     }
 
     private function key($data, $cultoId, $eventoId): string

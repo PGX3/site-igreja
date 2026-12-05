@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Culto;
 use App\Models\Escala;
 use App\Models\Evento;
+use App\Services\CultoOcorrencias;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -57,27 +58,19 @@ class CalendarioController extends Controller
         }
 
         // ── Cultos (recorrentes por dia da semana)
-        $diasPt = [
-            'Domingo' => 0, 'Segunda' => 1, 'Terça' => 2,
-            'Quarta' => 3, 'Quinta' => 4, 'Sexta' => 5, 'Sábado' => 6,
-        ];
+        // Com as exceções: dia sem culto aparece riscado, culto remarcado vai para a data nova.
+        $excecoes = CultoOcorrencias::excecoes($inicio, $fim);
         foreach (Culto::where('ativo', true)->get() as $culto) {
-            $alvo = $diasPt[$culto->dia_semana] ?? null;
-            if ($alvo === null) {
-                continue;
-            }
-            $dia = $inicio->copy();
-            while ($dia->lte($fim)) {
-                if ((int) $dia->dayOfWeek === $alvo) {
-                    $eventos->push([
-                        'date' => $dia->format('Y-m-d'),
-                        'tipo' => 'culto',
-                        'titulo' => $culto->nome,
-                        'hora' => $culto->horario ? mb_substr($culto->horario, 0, 5) : null,
-                        'href' => "/cultos/{$culto->id}",
-                    ]);
-                }
-                $dia->addDay();
+            foreach (CultoOcorrencias::entre($culto, $inicio, $fim, $excecoes) as $ocorrencia) {
+                $eventos->push([
+                    'date' => $ocorrencia['data']->format('Y-m-d'),
+                    'tipo' => 'culto',
+                    'titulo' => $culto->nome,
+                    'hora' => $ocorrencia['horario'] ? mb_substr($ocorrencia['horario'], 0, 5) : null,
+                    'href' => "/cultos/{$culto->id}",
+                    'cancelado' => $ocorrencia['cancelado'],
+                    'aviso' => $ocorrencia['aviso'],
+                ]);
             }
         }
 

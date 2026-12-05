@@ -57,6 +57,7 @@
                 <span class="text-xs text-gray-400 dark:text-slate-500 ml-1 capitalize">{{ row.semana }}</span>
                 <span v-if="row.vinculo" class="block text-[10px] text-gray-400 dark:text-slate-500 truncate max-w-[130px]">{{ row.vinculo }}</span>
                 <span v-if="row.grupo" class="block text-[10px] font-semibold text-violet-600 dark:text-violet-300 truncate max-w-[130px]">{{ row.grupo }}</span>
+                <span v-if="row.aviso" class="block text-[10px] font-semibold text-red-600 dark:text-red-400 max-w-[130px] whitespace-normal">⚠ {{ row.aviso }}</span>
               </td>
               <!-- Funções -->
               <td v-for="f in funcoes" :key="f" class="px-1.5 py-1.5">
@@ -118,6 +119,7 @@
               <span class="text-xs text-gray-400 dark:text-slate-500 ml-1 capitalize">{{ row.semana }}</span>
               <span v-if="row.vinculo" class="block text-[11px] text-gray-400 dark:text-slate-500">{{ row.vinculo }}</span>
               <span v-if="row.grupo" class="block text-[11px] font-semibold text-violet-600 dark:text-violet-300">{{ row.grupo }}</span>
+              <span v-if="row.aviso" class="block text-[11px] font-semibold text-red-600 dark:text-red-400">⚠ {{ row.aviso }}</span>
             </div>
             <button v-if="editavel && !row.escala_id" @click="linhas.splice(ri, 1)"
                     class="text-gray-300 dark:text-slate-600 hover:text-red-500 text-xl leading-none" title="Remover linha">×</button>

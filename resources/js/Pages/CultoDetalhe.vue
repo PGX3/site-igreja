@@ -54,6 +54,7 @@
             <div class="absolute bottom-0 left-0 h-px w-0 bg-[var(--blue)] group-hover:w-full transition-all duration-700"></div>
             <p class="text-[10px] font-bold tracking-[0.3em] uppercase text-[var(--blue)]/50 mb-6">Próxima data</p>
             <p class="text-white/80 text-[15px] leading-relaxed capitalize">{{ culto.data_fmt }}</p>
+            <p v-if="culto.aviso" class="text-amber-300/90 text-[13px] font-semibold mt-2">{{ culto.aviso }}</p>
           </div>
 
           <div class="bg-[#0a0a0a] p-10 group hover:bg-[#0d0d0d] transition-colors">

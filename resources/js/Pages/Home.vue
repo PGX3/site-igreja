@@ -248,6 +248,9 @@
           <span class="col-span-5 md:col-span-5 text-[15px] md:text-xl font-bold tracking-tight
                        text-white/85 group-hover:text-white transition-colors">
             {{ culto.nome }}
+            <span v-if="culto.aviso" class="block mt-1 text-[11px] md:text-xs font-semibold tracking-normal text-amber-300/90">
+              {{ culto.aviso }}
+            </span>
           </span>
 
           <span class="hidden md:flex col-span-1 justify-end font-mono text-[12px] tracking-[0.15em]

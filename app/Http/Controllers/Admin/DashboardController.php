@@ -9,6 +9,7 @@ use App\Models\GrupoAviso;
 use App\Models\PedidoOracao;
 use App\Models\Sugestao;
 use App\Models\User;
+use App\Services\CultoOcorrencias;
 use Carbon\Carbon;
 use Inertia\Inertia;
 
@@ -59,20 +60,24 @@ class DashboardController extends Controller
 
         $proximo = Culto::where('ativo', true)->get()
             ->map(function ($culto) use ($diasPt, $agora, $hoje) {
-                $diaAlvo = $diasPt[$culto->dia_semana] ?? 0;
-                $diff = ($diaAlvo - (int) $hoje->format('w') + 7) % 7;
-                $proxData = $hoje->copy()->addDays($diff);
+                // Com as exceções: pula dia sem culto e respeita culto remarcado
+                $ocorrencia = CultoOcorrencias::proxima($culto, $hoje);
 
-                // Se é hoje mas o horário já passou, joga para a próxima semana
-                if ($diff === 0) {
-                    [$h, $m] = array_pad(explode(':', (string) $culto->horario), 2, 0);
-                    $inicio = $hoje->copy()->setTime((int) $h, (int) $m);
-                    if ($inicio->lt($agora)) {
-                        $proxData->addDays(7);
+                // Se é hoje mas o horário já passou, vale a ocorrência seguinte
+                if ($ocorrencia && $ocorrencia['data']->isSameDay($hoje)) {
+                    [$h, $m] = array_pad(explode(':', (string) $ocorrencia['horario']), 2, 0);
+                    if ($hoje->copy()->setTime((int) $h, (int) $m)->lt($agora)) {
+                        $ocorrencia = CultoOcorrencias::proxima($culto, $hoje->copy()->addDay());
                     }
                 }
 
-                return ['culto' => $culto, 'data' => $proxData];
+                if ($ocorrencia) {
+                    return ['culto' => $culto, 'data' => $ocorrencia['data']];
+                }
+
+                $diaAlvo = $diasPt[$culto->dia_semana] ?? 0;
+
+                return ['culto' => $culto, 'data' => $hoje->copy()->addDays(($diaAlvo - (int) $hoje->format('w') + 7) % 7)];
             })
             ->sortBy('data')
             ->first();

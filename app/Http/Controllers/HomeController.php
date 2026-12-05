@@ -9,6 +9,7 @@ use App\Models\Evento;
 use App\Models\Pregacao;
 use App\Models\PregacaoCorte;
 use App\Models\Texto;
+use App\Services\CultoOcorrencias;
 use App\Services\CultoProximaDataResolver;
 use Carbon\Carbon;
 use Inertia\Inertia;
@@ -17,7 +18,9 @@ class HomeController extends Controller
 {
     public function index()
     {
-        $cultos = Culto::orderBy('id')->get();
+        // "aviso" aparece quando o culto desta semana não acontece ou muda de dia
+        $cultos = Culto::orderBy('id')->get()
+            ->map(fn (Culto $c) => $c->toArray() + ['aviso' => CultoOcorrencias::avisoDaProxima($c)]);
 
         $eventos = Evento::where('ativo', true)
             ->whereDate('data_evento', '>=', Carbon::today())
@@ -254,6 +257,7 @@ class HomeController extends Controller
                 'horario' => $culto->horario,
                 'descricao' => $culto->descricao,
                 'ativo' => $culto->ativo,
+                'aviso' => CultoOcorrencias::avisoDaProxima($culto),
                 'dia' => $proxData->day,
                 'mes' => mb_strtoupper($nomeMes),
                 'ano' => $proxData->year,

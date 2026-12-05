@@ -7,6 +7,7 @@ use App\Models\Evento;
 use App\Models\User;
 use App\Notifications\LembreteCulto;
 use App\Notifications\LembreteEvento;
+use App\Services\CultoOcorrencias;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -20,11 +21,12 @@ class EnviarLembretesDia implements ShouldQueue
     {
         $hoje = Carbon::today();
         $amanha = $hoje->copy()->addDay();
-        $diaPt = self::diaPt((int) $hoje->format('w'));
 
-        $cultos = Culto::where('ativo', true)
-            ->where('dia_semana', $diaPt)
-            ->get();
+        // Culto de hoje: sem os dias cancelados e com os remarcados para hoje
+        $excecoes = CultoOcorrencias::excecoes($hoje, $hoje);
+        $cultos = Culto::where('ativo', true)->get()
+            ->filter(fn (Culto $c) => CultoOcorrencias::entre($c, $hoje, $hoje, $excecoes)->contains('cancelado', false))
+            ->values();
 
         if ($cultos->isNotEmpty()) {
             $membrosComDevice = User::whereHas('deviceTokens')->get();
@@ -43,13 +45,5 @@ class EnviarLembretesDia implements ShouldQueue
                 Notification::send($membrosComDevice, new LembreteEvento($evento));
             }
         }
-    }
-
-    private static function diaPt(int $w): string
-    {
-        return [
-            0 => 'Domingo', 1 => 'Segunda', 2 => 'Terça',
-            3 => 'Quarta',  4 => 'Quinta',  5 => 'Sexta', 6 => 'Sábado',
-        ][$w];
     }
 }

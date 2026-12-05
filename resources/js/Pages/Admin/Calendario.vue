@@ -51,9 +51,9 @@
               <component :is="ev.href ? 'a' : 'div'" v-for="(ev, j) in cel.eventos" :key="j"
                          :href="ev.href"
                          class="block text-left text-[10px] leading-tight px-1.5 py-1 rounded truncate transition"
-                         :class="corTipo(ev.tipo)"
-                         :title="`${ev.hora ? ev.hora + ' · ' : ''}${ev.titulo}`">
-                <span v-if="ev.hora" class="font-semibold">{{ ev.hora }}</span> {{ ev.titulo }}
+                         :class="[corTipo(ev.tipo), ev.cancelado ? 'line-through opacity-60' : '']"
+                         :title="ev.aviso || `${ev.hora ? ev.hora + ' · ' : ''}${ev.titulo}`">
+                <span v-if="ev.hora && !ev.cancelado" class="font-semibold">{{ ev.hora }}</span> {{ ev.titulo }}
               </component>
             </div>
           </template>
