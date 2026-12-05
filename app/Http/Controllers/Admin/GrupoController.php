@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class GrupoController extends Controller
@@ -17,20 +18,34 @@ class GrupoController extends Controller
     {
         $user = auth()->user();
 
-        $query = Grupo::with(['lider', 'membros'])->withCount('escalas')->latest();
+        $query = Grupo::with(['lider', 'membros', 'pai:id,nome,lider_id', 'pai.lider', 'subgrupos.membros:id'])
+            ->with(['subgrupos' => fn ($q) => $q->withCount('escalas')])
+            ->withCount('escalas')->latest();
 
         if (! $user->isPastor()) {
-            $query->whereHas('membros', fn ($q) => $q->where('users.id', $user->id));
+            // Vê os grupos de que participa e os que gerencia (inclui subgrupos dos que lidera)
+            $query->where(fn ($q) => $q
+                ->whereHas('membros', fn ($m) => $m->where('users.id', $user->id))
+                ->orWhereIn('id', $user->grupoIdsLiderados()));
         }
 
-        $grupos = $query->get()->map(fn ($g) => [
-            'id' => $g->id,
-            'nome' => $g->nome,
-            'descricao' => $g->descricao,
-            'lider' => $g->lider?->only('id', 'name'),
-            'total_membros' => $g->membros->count(),
-            'total_escalas' => $g->escalas_count,
-        ]);
+        // Cada subgrupo logo abaixo do seu grupo pai
+        $grupos = $query->get()
+            ->sortBy(fn ($g) => [mb_strtolower($g->pai?->nome ?? $g->nome), $g->grupo_pai_id ? 1 : 0, mb_strtolower($g->nome)])
+            ->values()
+            ->map(fn ($g) => [
+                'id' => $g->id,
+                'nome' => $g->nome,
+                'grupo_pai' => $g->pai?->nome,
+                'descricao' => $g->descricao,
+                // Subgrupo sem líder próprio: quem responde é o líder do grupo pai
+                'lider' => ($g->lider ?? $g->pai?->lider)?->only('id', 'name'),
+                'lider_herdado' => ! $g->lider && (bool) $g->pai?->lider,
+                // Grupo pai soma os subgrupos (cada pessoa conta uma vez)
+                'total_membros' => $g->membros->concat($g->subgrupos->flatMap->membros)->unique('id')->count(),
+                'total_escalas' => $g->escalas_count + $g->subgrupos->sum('escalas_count'),
+                'total_subgrupos' => $g->subgrupos->count(),
+            ]);
 
         return Inertia::render('Admin/Grupos/Index', [
             'grupos' => $grupos,
@@ -43,6 +58,7 @@ class GrupoController extends Controller
         return Inertia::render('Admin/Grupos/Form', [
             'usuarios' => $this->usuariosDisponiveis(),
             'cultos' => $this->cultosAtivos(),
+            'grupos_pai' => $this->gruposPaiPossiveis(null),
         ]);
     }
 
@@ -58,6 +74,7 @@ class GrupoController extends Controller
             'whatsapp_apikey' => $data['whatsapp_apikey'] ?? null,
             'whatsapp_phone' => $data['whatsapp_phone'] ?? null,
             'lider_id' => $data['lider_id'] ?? null,
+            'grupo_pai_id' => $data['grupo_pai_id'] ?? null,
             'created_by' => auth()->id(),
         ]);
 
@@ -86,6 +103,7 @@ class GrupoController extends Controller
                 'whatsapp_apikey' => $grupo->whatsapp_apikey,
                 'whatsapp_phone' => $grupo->whatsapp_phone,
                 'lider' => $grupo->lider?->only('id', 'name'),
+                'grupo_pai_id' => $grupo->grupo_pai_id,
                 'membros_ids' => $grupo->membros->pluck('id')->all(),
                 'funcoes' => $grupo->funcoes->map(fn ($f) => [
                     'id' => $f->id,
@@ -95,12 +113,14 @@ class GrupoController extends Controller
             ],
             'usuarios' => $this->usuariosDisponiveis(),
             'cultos' => $cultos,
+            'grupos_pai' => $this->gruposPaiPossiveis($grupo),
+            'tem_subgrupos' => $grupo->subgrupos()->exists(),
         ]);
     }
 
     public function update(Request $request, Grupo $grupo)
     {
-        $data = $this->validateData($request);
+        $data = $this->validateData($request, $grupo);
 
         $oldLiderId = $grupo->lider_id;
         $grupo->update([
@@ -111,6 +131,7 @@ class GrupoController extends Controller
             'whatsapp_apikey' => $data['whatsapp_apikey'] ?? null,
             'whatsapp_phone' => $data['whatsapp_phone'] ?? null,
             'lider_id' => $data['lider_id'] ?? null,
+            'grupo_pai_id' => $data['grupo_pai_id'] ?? null,
         ]);
 
         $this->sincronizarMembros($grupo, $data['membros_ids'] ?? []);
@@ -129,9 +150,14 @@ class GrupoController extends Controller
             ->with('success', 'Grupo excluído!');
     }
 
-    private function validateData(Request $request): array
+    private function validateData(Request $request, ?Grupo $grupo = null): array
     {
         return $request->validate([
+            // Um nível só: o pai não pode ser subgrupo, e quem tem subgrupos não vira subgrupo
+            'grupo_pai_id' => [
+                'nullable', 'integer',
+                Rule::in($this->gruposPaiPossiveis($grupo)->pluck('id')->all()),
+            ],
             'nome' => 'required|string|max:100',
             'descricao' => 'nullable|string',
             'tem_musicas' => 'boolean',
@@ -143,7 +169,23 @@ class GrupoController extends Controller
             'lider_id' => 'nullable|exists:users,id',
             'membros_ids' => 'nullable|array',
             'membros_ids.*' => 'integer|exists:users,id',
+        ], [
+            'grupo_pai_id.in' => 'Escolha um grupo que não seja subgrupo de outro. Um grupo com subgrupos também não pode virar subgrupo.',
         ]);
+    }
+
+    /** Grupos que podem ser pai deste: os que não são subgrupo, fora ele mesmo. Vazio se ele já tem subgrupos. */
+    private function gruposPaiPossiveis(?Grupo $grupo)
+    {
+        if ($grupo?->subgrupos()->exists()) {
+            return collect();
+        }
+
+        return Grupo::whereNull('grupo_pai_id')
+            ->when($grupo, fn ($q) => $q->where('id', '!=', $grupo->id))
+            ->orderBy('nome')
+            ->get(['id', 'nome'])
+            ->map(fn ($g) => ['id' => $g->id, 'nome' => $g->nome]);
     }
 
     private function sincronizarMembros(Grupo $grupo, array $membrosIds): void

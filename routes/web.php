@@ -155,7 +155,10 @@ Route::prefix('admin')->name('admin.')->middleware('auth')->group(function () {
         Route::get('planejador', [PlanejadorController::class, 'index'])->name('planejador.index');
         Route::post('planejador', [PlanejadorController::class, 'salvar'])->name('planejador.salvar');
         Route::post('planejador/sugerir', [PlanejadorController::class, 'sugerir'])->name('planejador.sugerir');
+        Route::post('planejador/lista', [PlanejadorController::class, 'lista'])->name('planejador.lista');
 
+        // Antes do resource: senão "interpretar" seria lido como o id de uma escala
+        Route::post('escalas/interpretar', [EscalaController::class, 'interpretar'])->name('escalas.interpretar');
         Route::resource('escalas', EscalaController::class);
         Route::post('escalas/{escala}/duplicar', [EscalaController::class, 'duplicar'])->name('escalas.duplicar');
         Route::post('escalas/{escala}/whatsapp', [EscalaController::class, 'enviarWhatsapp'])->name('escalas.whatsapp');

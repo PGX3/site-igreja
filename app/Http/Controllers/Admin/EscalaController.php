@@ -13,13 +13,18 @@ use App\Models\Grupo;
 use App\Models\Musica;
 use App\Models\User;
 use App\Services\CallMeBot;
+use App\Services\InterpretadorEscala;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
 
 class EscalaController extends Controller
 {
+    /** Quantas escalas passadas aparecem para copiar na tela de nova escala. */
+    private const ESCALAS_ANTERIORES = 30;
+
     public function index()
     {
         $user = auth()->user();
@@ -57,14 +62,92 @@ class EscalaController extends Controller
     {
         $user = auth()->user();
         $grupos = $user->isPastor()
-            ? Grupo::with(['membros' => fn ($q) => $q->select('users.id', 'users.name'), 'funcoes:id,grupo_id,nome'])->get(['id', 'nome'])
-            : Grupo::with(['membros' => fn ($q) => $q->select('users.id', 'users.name'), 'funcoes:id,grupo_id,nome'])->whereIn('id', $user->grupoIdsLiderados())->get(['id', 'nome']);
+            ? Grupo::with(['membros' => fn ($q) => $q->select('users.id', 'users.name'), 'funcoes:id,grupo_id,nome'])->get(['id', 'nome', 'tem_musicas'])
+            : Grupo::with(['membros' => fn ($q) => $q->select('users.id', 'users.name'), 'funcoes:id,grupo_id,nome'])->whereIn('id', $user->grupoIdsLiderados())->get(['id', 'nome', 'tem_musicas']);
+
+        // Grupo com subgrupos não tem escala própria: só os subgrupos são escalados
+        $grupos = $grupos->reject(fn ($g) => Grupo::where('grupo_pai_id', $g->id)->exists())->values();
 
         return Inertia::render('Admin/Escalas/Form', [
             'grupos' => $grupos,
             'cultos' => $this->cultosOpcoes(),
             'eventos' => $this->eventosOpcoes(),
+            'anteriores' => $this->escalasAnteriores($grupos),
         ]);
+    }
+
+    /**
+     * Últimas escalas já realizadas dos grupos do usuário, para "copiar de uma escala anterior"
+     * na tela de nova escala. Só entra quem ainda é do grupo e música que ainda existe.
+     */
+    private function escalasAnteriores($grupos): array
+    {
+        $membrosPorGrupo = $grupos->mapWithKeys(fn ($g) => [$g->id => $g->membros->pluck('name', 'id')]);
+
+        return Escala::with(['grupo:id,nome', 'escalaMembros', 'setlist.musica:id,nome,artista,tom'])
+            ->whereIn('grupo_id', $grupos->pluck('id'))
+            ->whereDate('data', '<=', Carbon::today())
+            ->orderByDesc('data')
+            ->orderByDesc('id')
+            ->limit(self::ESCALAS_ANTERIORES)
+            ->get()
+            ->map(fn (Escala $e) => [
+                'id' => $e->id,
+                'titulo' => $e->titulo,
+                'descricao' => $e->descricao,
+                'data' => $e->data->format('Y-m-d'),
+                'data_label' => $e->data->translatedFormat('D d/m'),
+                'grupo_id' => $e->grupo_id,
+                'grupo' => $e->grupo?->nome,
+                'culto_id' => $e->culto_id,
+                'hora_inicio' => $e->hora_inicio ? substr($e->hora_inicio, 0, 5) : '',
+                'hora_fim' => $e->hora_fim ? substr($e->hora_fim, 0, 5) : '',
+                'membros' => $e->escalaMembros
+                    ->filter(fn ($em) => isset($membrosPorGrupo[$e->grupo_id][$em->user_id]))
+                    ->map(fn ($em) => [
+                        'user_id' => $em->user_id,
+                        'nome' => $membrosPorGrupo[$e->grupo_id][$em->user_id],
+                        'funcao' => $em->funcao,
+                    ])->values(),
+                'musicas' => $e->setlist
+                    ->filter(fn ($s) => $s->musica)
+                    ->map(fn ($s) => [
+                        'musica_id' => $s->musica->id,
+                        'nome' => $s->musica->nome,
+                        'artista' => $s->musica->artista,
+                        'tom' => $s->tom,
+                        'tom_padrao' => $s->musica->tom,
+                    ])->values(),
+            ])
+            ->all();
+    }
+
+    /**
+     * Lê um pedido em texto livre e devolve os campos da escala preenchidos (não salva nada).
+     * Quem confere e cria é a pessoa, no próprio formulário.
+     */
+    public function interpretar(Request $request, InterpretadorEscala $interprete): JsonResponse
+    {
+        $dados = $request->validate([
+            'texto' => 'required|string|min:5|max:2000',
+            'grupo_id' => 'nullable|integer',
+        ], [], ['texto' => 'pedido']);
+
+        if (! $interprete->disponivel()) {
+            return response()->json(['message' => 'A IA ainda não está configurada neste site.'], 503);
+        }
+
+        $user = $request->user();
+        $grupos = Grupo::with(['membros:id,name', 'funcoes:id,grupo_id,nome'])
+            ->when(! $user->isPastor(), fn ($q) => $q->whereIn('id', $user->grupoIdsLiderados()))
+            ->whereDoesntHave('subgrupos')
+            ->get(['id', 'nome', 'tem_musicas']);
+
+        $resultado = $interprete->interpretar($dados['texto'], $grupos, isset($dados['grupo_id']) ? (int) $dados['grupo_id'] : null);
+
+        return $resultado === null
+            ? response()->json(['message' => 'A IA não respondeu agora. Tente de novo ou preencha à mão.'], 502)
+            : response()->json($resultado);
     }
 
     public function store(Request $request)
@@ -83,6 +166,12 @@ class EscalaController extends Controller
             'membros' => 'nullable|array',
             'membros.*.user_id' => 'exists:users,id',
             'membros.*.funcao' => 'nullable|string|max:100',
+            // Setlist já na criação (vem da caixa "Descreva a escala"): música existente ou só o nome
+            'setlist' => 'nullable|array|max:40',
+            'setlist.*.musica_id' => 'nullable|integer|exists:musicas,id',
+            'setlist.*.nome' => 'nullable|string|max:200',
+            'setlist.*.artista' => 'nullable|string|max:150',
+            'setlist.*.tom' => 'nullable|string|max:10',
         ], [], [
             'titulo' => 'título',
             'data' => 'data',
@@ -101,6 +190,10 @@ class EscalaController extends Controller
             abort(403);
         }
 
+        if (Grupo::where('grupo_pai_id', $data['grupo_id'])->exists()) {
+            return back()->withErrors(['grupo_id' => 'Este grupo reúne subgrupos e não tem escala própria. Escolha um dos subgrupos.'])->withInput();
+        }
+
         $escala = Escala::create(array_merge($data, [
             'created_by' => $user->id,
             'status' => 'pendente',
@@ -116,8 +209,12 @@ class EscalaController extends Controller
             ]);
         }
 
-        // Enviar notificações (e-mail + push) via evento
         $escala->load('grupo');
+        if ($escala->grupo->tem_musicas) {
+            $this->criarSetlist($escala, $request->setlist ?? []);
+        }
+
+        // Enviar notificações (e-mail + push) via evento
         foreach ($membrosRequest as $membro) {
             $notificado = User::find($membro['user_id']);
             if ($notificado) {
@@ -516,6 +613,44 @@ class EscalaController extends Controller
 
         return redirect()->route('admin.escalas.index')
             ->with('success', 'Escala excluída!');
+    }
+
+    /** Música sem id é procurada pelo nome e artista. Se não existir, é cadastrada só com o nome. */
+    private function criarSetlist(Escala $escala, array $itens): void
+    {
+        $todas = null;
+        $ordem = 0;
+        $usadas = [];
+
+        foreach ($itens as $item) {
+            $musica = ! empty($item['musica_id']) ? Musica::find($item['musica_id']) : null;
+            $nome = trim((string) ($item['nome'] ?? ''));
+
+            if (! $musica && $nome !== '') {
+                $artista = trim((string) ($item['artista'] ?? '')) ?: null;
+                $todas ??= Musica::all();
+                $mesmoNome = $todas->filter(fn (Musica $m) => Musica::chave($m->nome) === Musica::chave($nome));
+
+                $musica = $mesmoNome->first(fn (Musica $m) => Musica::chave($m->artista) === Musica::chave($artista))
+                    ?? ($artista ? null : $mesmoNome->first());
+
+                if (! $musica) {
+                    $musica = Musica::create(['nome' => $nome, 'artista' => $artista, 'letra' => '', 'created_by' => auth()->id()]);
+                    $todas->push($musica);
+                }
+            }
+
+            if (! $musica || isset($usadas[$musica->id])) {
+                continue;
+            }
+            $usadas[$musica->id] = true;
+
+            $escala->setlist()->create([
+                'musica_id' => $musica->id,
+                'tom' => Musica::normalizarTom($item['tom'] ?? null),
+                'ordem' => ++$ordem,
+            ]);
+        }
     }
 
     private function cultosOpcoes()

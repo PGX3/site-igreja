@@ -80,9 +80,17 @@ class User extends Authenticatable
         return $this->hasMany(Grupo::class, 'lider_id');
     }
 
+    /** Grupos que a pessoa lidera, mais os subgrupos deles (quem lidera o pai gerencia os filhos). */
     public function grupoIdsLiderados(): array
     {
-        return $this->gruposLiderados()->pluck('id')->map(fn ($id) => (int) $id)->toArray();
+        $proprios = $this->gruposLiderados()->pluck('id');
+
+        return $proprios
+            ->merge(Grupo::whereIn('grupo_pai_id', $proprios)->pluck('id'))
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->toArray();
     }
 
     public function escalas()

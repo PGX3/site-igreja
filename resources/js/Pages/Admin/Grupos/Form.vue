@@ -99,6 +99,30 @@
           </p>
         </div>
 
+        <!-- Grupo pai (subgrupo) -->
+        <div>
+          <label class="block text-sm font-semibold text-gray-700 dark:text-slate-300 mb-1.5">Faz parte de</label>
+          <select v-model="form.grupo_pai_id" :disabled="tem_subgrupos"
+                  class="w-full border border-gray-200 dark:border-slate-600 rounded-lg px-4 py-2.5 text-sm
+                         bg-white dark:bg-slate-700 text-gray-900 dark:text-white disabled:opacity-60
+                         focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  :class="{ 'border-red-400': errors.grupo_pai_id }">
+            <option :value="null">Nenhum (grupo independente)</option>
+            <option v-for="g in grupos_pai" :key="g.id" :value="g.id">{{ g.nome }}</option>
+          </select>
+          <p v-if="errors.grupo_pai_id" class="mt-1 text-xs text-red-500">{{ errors.grupo_pai_id }}</p>
+          <p class="mt-1.5 text-xs text-gray-400 dark:text-slate-500">
+            <template v-if="tem_subgrupos">
+              Este grupo reúne subgrupos, então não pode fazer parte de outro. Ele não tem escala própria:
+              as escalas são feitas em cada subgrupo, e o planejador dele mostra todos somados.
+            </template>
+            <template v-else>
+              Use para equipes de um mesmo ministério (ex.: "Louvor Sábado" dentro de "Louvor").
+              O subgrupo tem membros, funções e escalas próprios, e o líder do grupo principal também o gerencia.
+            </template>
+          </p>
+        </div>
+
         <!-- WhatsApp do grupo (CallMeBot) -->
         <div class="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-4">
           <h2 class="text-sm font-bold text-gray-900 dark:text-white">WhatsApp do grupo</h2>
@@ -259,6 +283,8 @@ import { computed, ref, watch } from 'vue'
 const props = defineProps({
   grupo:    Object,
   usuarios: Array,
+  grupos_pai: { type: Array, default: () => [] },
+  tem_subgrupos: { type: Boolean, default: false },
   cultos:   { type: Array, default: () => [] },
 })
 
@@ -325,6 +351,7 @@ const form = useForm({
   whatsapp_apikey: props.grupo?.whatsapp_apikey ?? '',
   whatsapp_phone:  props.grupo?.whatsapp_phone  ?? '',
   lider_id:        props.grupo?.lider?.id       ?? null,
+  grupo_pai_id:    props.grupo?.grupo_pai_id    ?? null,
   membros_ids:     props.grupo?.membros_ids     ?? [],
 })
 

@@ -7,12 +7,13 @@
         <p class="text-xs tracking-widest uppercase text-gray-400 dark:text-slate-500 mb-1">Gestão</p>
         <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">Planejador de Escalas</h1>
         <p class="text-gray-500 dark:text-slate-400 text-sm mt-1">Monte o mês inteiro numa grade. Cada célula preenchida vira uma escala.</p>
-        <span v-if="!editavel" class="inline-block mt-2 text-xs font-semibold text-gray-500 dark:text-slate-400 bg-gray-100 dark:bg-slate-700 px-2.5 py-1 rounded-full">👁 Somente leitura, você não lidera este grupo</span>
+        <span v-if="agregado" class="inline-block mt-2 text-xs font-semibold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-900/30 px-2.5 py-1 rounded-full">👁 Visão de todos os subgrupos. Para escalar, escolha um subgrupo</span>
+        <span v-else-if="!editavel" class="inline-block mt-2 text-xs font-semibold text-gray-500 dark:text-slate-400 bg-gray-100 dark:bg-slate-700 px-2.5 py-1 rounded-full">👁 Somente leitura, você não lidera este grupo</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <select :value="grupo_id" @change="trocar({ grupo_id: $event.target.value })"
                 class="rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-900 dark:text-white text-sm px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
-          <option v-for="g in grupos" :key="g.id" :value="g.id">{{ g.nome }}</option>
+          <option v-for="g in grupos" :key="g.id" :value="g.id">{{ g.nome }}{{ g.agregador ? ' (todos os subgrupos)' : '' }}</option>
         </select>
         <div class="flex items-center gap-1">
           <button @click="trocar({ mes: prev })" class="w-9 h-9 rounded-lg border border-gray-200 dark:border-slate-600 text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-700 text-lg">‹</button>
@@ -55,6 +56,7 @@
                 <span class="font-semibold text-gray-900 dark:text-white">{{ row.dia }}</span>
                 <span class="text-xs text-gray-400 dark:text-slate-500 ml-1 capitalize">{{ row.semana }}</span>
                 <span v-if="row.vinculo" class="block text-[10px] text-gray-400 dark:text-slate-500 truncate max-w-[130px]">{{ row.vinculo }}</span>
+                <span v-if="row.grupo" class="block text-[10px] font-semibold text-violet-600 dark:text-violet-300 truncate max-w-[130px]">{{ row.grupo }}</span>
               </td>
               <!-- Funções -->
               <td v-for="f in funcoes" :key="f" class="px-1.5 py-1.5">
@@ -115,6 +117,7 @@
               <span class="font-bold text-gray-900 dark:text-white">{{ row.dia }}</span>
               <span class="text-xs text-gray-400 dark:text-slate-500 ml-1 capitalize">{{ row.semana }}</span>
               <span v-if="row.vinculo" class="block text-[11px] text-gray-400 dark:text-slate-500">{{ row.vinculo }}</span>
+              <span v-if="row.grupo" class="block text-[11px] font-semibold text-violet-600 dark:text-violet-300">{{ row.grupo }}</span>
             </div>
             <button v-if="editavel && !row.escala_id" @click="linhas.splice(ri, 1)"
                     class="text-gray-300 dark:text-slate-600 hover:text-red-500 text-xl leading-none" title="Remover linha">×</button>
@@ -171,6 +174,10 @@
                 class="border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-900/30 disabled:opacity-50 px-4 py-2.5 rounded-lg text-sm font-semibold transition">
           {{ sugerindo ? 'Sugerindo…' : '✨ Sugerir escala' }}
         </button>
+        <button @click="listaAberta = !listaAberta"
+                class="border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-900/30 px-4 py-2.5 rounded-lg text-sm font-semibold transition">
+          📋 Colar lista
+        </button>
         <button v-if="temSugestoes" @click="desfazerSugestao"
                 class="text-sm font-semibold text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white px-2 py-2 transition">
           Desfazer sugestão
@@ -186,6 +193,28 @@
         </div>
       </div>
 
+      <!-- COLAR LISTA -->
+      <div v-if="editavel && listaAberta"
+           class="mt-4 p-4 rounded-xl border bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-800">
+        <label for="lista-escala" class="block text-sm font-semibold text-violet-900 dark:text-violet-100">Cole a escala do mês</label>
+        <p class="text-xs text-violet-800/80 dark:text-violet-200/80 mt-0.5">
+          Pode ser a mensagem do WhatsApp do jeito que está. A IA acha as datas e as pessoas e preenche a grade. Se a mensagem traz outros grupos junto, entra só a parte deste. Nada é salvo antes de você revisar.
+        </p>
+        <textarea id="lista-escala" v-model="textoLista" rows="8"
+                  placeholder="1º domingo (06/12)&#10;Menores- Nati e Ju&#10;Maiores- Josi"
+                  class="mt-3 w-full rounded-lg border border-violet-200 dark:border-violet-800 bg-white dark:bg-slate-800 text-gray-900 dark:text-white text-sm px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-500"></textarea>
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <button @click="lerLista" :disabled="lendoLista || !textoLista.trim()"
+                  class="bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-5 py-2 rounded-lg text-sm font-semibold shadow-sm transition">
+            {{ lendoLista ? 'Lendo…' : 'Preencher a grade' }}
+          </button>
+          <button @click="listaAberta = false"
+                  class="text-sm font-semibold text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white px-2 py-2 transition">
+            Fechar
+          </button>
+        </div>
+      </div>
+
       <!-- RESULTADO DA SUGESTÃO -->
       <div v-if="sugestao"
            class="mt-4 p-4 rounded-xl border text-sm"
@@ -193,7 +222,18 @@
              ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
              : 'bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-800 text-violet-900 dark:text-violet-100'">
         <p class="font-semibold">{{ sugestao.titulo }}</p>
-        <template v-if="!sugestao.erro">
+        <template v-if="sugestao.lista">
+          <p class="text-xs mt-1 opacity-80">
+            Nada foi salvo ainda: as células com borda roxa vieram da lista. Confira e clique em "Salvar planejamento".
+          </p>
+          <div v-if="sugestao.avisos.length" class="mt-3">
+            <p class="text-xs font-semibold">Para conferir à mão:</p>
+            <ul class="text-xs mt-1 space-y-0.5">
+              <li v-for="(a, i) in sugestao.avisos" :key="i">{{ a }}</li>
+            </ul>
+          </div>
+        </template>
+        <template v-else-if="!sugestao.erro">
           <p class="text-xs mt-1 opacity-80">
             Quem serviu menos entra primeiro, sem repetir a pessoa em semanas seguidas quando dá para evitar.
             Nada foi salvo ainda: as células com borda roxa são sugestões.
@@ -291,6 +331,7 @@ const props = defineProps({
   aptos:    { type: Object, default: () => ({}) },
   historico: { type: Object, default: () => ({}) },
   editavel: { type: Boolean, default: false },
+  agregado: { type: Boolean, default: false },
 })
 
 // Retorna o nome do outro grupo em que a pessoa já está escalada naquela data (ou null)
@@ -501,7 +542,10 @@ async function sugerir() {
 
 function desfazerSugestao() {
   for (const row of linhas.value) {
-    for (const f of Object.keys(row.sugeridas)) delete row.cells[f]
+    for (const [f, s] of Object.entries(row.sugeridas)) {
+      if (s?.antes) row.cells[f] = s.antes
+      else delete row.cells[f]
+    }
     row.sugeridas = {}
   }
   sugestao.value = null
@@ -514,19 +558,85 @@ function trocar(params) {
   }, { preserveState: false, preserveScroll: true })
 }
 
-function adicionarData() {
-  if (!novaData.value) return
-  const d = new Date(novaData.value + 'T12:00:00')
-  linhas.value.push({
+function linhaNova(data) {
+  const d = new Date(data + 'T12:00:00')
+  return {
     escala_id: null,
-    data: novaData.value,
+    data,
     dia: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
     semana: d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''),
     culto_id: null, evento_id: null, vinculo: null,
     restricoes: '', cells: {}, sugeridas: {},
-  })
+  }
+}
+
+function adicionarData() {
+  if (!novaData.value) return
+  linhas.value.push(linhaNova(novaData.value))
   linhas.value.sort((a, b) => a.data.localeCompare(b.data))
   novaData.value = ''
+}
+
+// Lista colada (a mensagem do WhatsApp): a IA diz em qual célula cada pessoa entra
+// e a grade é preenchida como rascunho. O que já estava na célula volta no "Desfazer".
+const listaAberta = ref(false)
+// O texto fica guardado na aba: a mesma mensagem costuma servir para mais de um grupo
+const CHAVE_LISTA = 'planejador.lista'
+const textoLista = ref(sessionStorage.getItem(CHAVE_LISTA) ?? '')
+watch(textoLista, (t) => sessionStorage.setItem(CHAVE_LISTA, t))
+const lendoLista = ref(false)
+
+async function lerLista() {
+  lendoLista.value = true
+  sugestao.value = null
+  const enviadas = [...linhas.value]
+  try {
+    const res = await fetch('/admin/planejador/lista', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': xsrf() },
+      body: JSON.stringify({
+        grupo_id: props.grupo_id,
+        mes: props.mes,
+        texto: textoLista.value,
+        rows: enviadas.map(r => ({ data: r.data, vinculo: r.vinculo })),
+      }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.message || '')
+
+    const novas = {} // data => linha criada para uma data que não estava na grade
+    let preenchidas = 0
+    for (const item of json.itens) {
+      let row = item.linha === null ? novas[item.data] : enviadas[item.linha]
+      if (!row) {
+        row = novas[item.data] = linhas.value[linhas.value.push(linhaNova(item.data)) - 1]
+      }
+      const antes = row.cells[item.funcao] ?? null
+      if (Number(antes) === item.user_id) continue // já estava assim
+      // Célula que já era rascunho guarda o valor de antes do rascunho, não o rascunho
+      const rascunho = row.sugeridas[item.funcao]
+      row.sugeridas[item.funcao] = { antes: rascunho ? (rascunho.antes ?? null) : antes }
+      row.cells[item.funcao] = item.user_id
+      preenchidas++
+    }
+    linhas.value.sort((a, b) => a.data.localeCompare(b.data))
+
+    const criadas = Object.keys(novas).length
+    sugestao.value = {
+      lista: true,
+      titulo: json.itens.length
+        ? `${preenchidas} ${preenchidas === 1 ? 'célula preenchida' : 'células preenchidas'} pela lista`
+          + (criadas ? ` (${criadas} ${criadas === 1 ? 'data nova' : 'datas novas'} na grade).` : '.')
+        : 'Não achei nenhuma escala nessa lista.',
+      avisos: json.avisos ?? [],
+    }
+    if (json.itens.length) listaAberta.value = false
+  } catch (e) {
+    sugestao.value = { erro: true, titulo: e.message || 'Não deu para ler a lista agora. Tente de novo.' }
+  } finally {
+    lendoLista.value = false
+  }
 }
 
 function salvar() {

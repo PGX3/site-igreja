@@ -7,11 +7,13 @@ use App\Models\Culto;
 use App\Models\Escala;
 use App\Models\Evento;
 use App\Models\Grupo;
+use App\Services\InterpretadorLista;
 use App\Services\InterpretadorRestricoes;
 use App\Services\SugestorEscala;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Inertia\Inertia;
 
 class PlanejadorController extends Controller
@@ -31,75 +33,46 @@ class PlanejadorController extends Controller
         $user = auth()->user();
 
         // Todos os grupos aparecem para escolha; a edição é travada por liderança.
-        $grupos = Grupo::orderBy('nome')->get(['id', 'nome']);
+        // Grupo com subgrupos não tem escala própria: ele mostra os subgrupos somados.
+        $grupos = Grupo::withCount('subgrupos')->orderBy('nome')->get(['id', 'nome'])
+            ->map(fn ($g) => ['id' => $g->id, 'nome' => $g->nome, 'agregador' => $g->subgrupos_count > 0]);
 
-        $grupoId = (int) $request->query('grupo_id') ?: ($grupos->first()->id ?? null);
+        $grupoId = (int) $request->query('grupo_id')
+            ?: ($grupos->firstWhere('agregador', false)['id'] ?? $grupos->first()['id'] ?? null);
         $mes = $request->query('mes') ?: Carbon::today()->format('Y-m');
 
         $inicio = Carbon::createFromFormat('Y-m-d', $mes.'-01')->startOfMonth();
         $fim = $inicio->copy()->endOfMonth();
 
+        $relacoes = ['funcoes:id,grupo_id,nome', 'funcoes.membros:id', 'membros:id,name', 'cultosSemEscala:id'];
         $grupo = $grupoId
-            ? Grupo::with(['funcoes:id,grupo_id,nome', 'funcoes.membros:id', 'membros:id,name', 'cultosSemEscala:id'])->find($grupoId)
+            ? Grupo::with([...$relacoes, ...array_map(fn ($r) => 'subgrupos.'.$r, $relacoes)])->find($grupoId)
             : null;
 
-        $funcoes = $grupo ? $grupo->funcoes->pluck('nome')->values() : collect();
-        $membros = $grupo ? $grupo->membros->map(fn ($m) => ['id' => $m->id, 'nome' => $m->name])->values() : collect();
+        $agregado = (bool) $grupo?->subgrupos->isNotEmpty();
+        // De onde vêm as linhas: o próprio grupo, ou cada subgrupo quando ele é um agregador
+        $fontes = $agregado ? $grupo->subgrupos : collect($grupo ? [$grupo] : []);
+        $todos = $agregado ? $fontes->concat([$grupo]) : $fontes;
+
+        $funcoes = $todos->flatMap(fn ($g) => $g->funcoes->pluck('nome'))->unique()->values();
+        $membros = $todos->flatMap(fn ($g) => $g->membros)->unique('id')->sortBy('name')
+            ->map(fn ($m) => ['id' => $m->id, 'nome' => $m->name])->values();
 
         $rows = collect();
-
-        if ($grupo) {
-            // Escalas existentes do grupo no mês
-            $escalas = Escala::with('escalaMembros')
-                ->where('grupo_id', $grupoId)
-                ->whereBetween('data', [$inicio->toDateString(), $fim->toDateString()])
-                ->get();
-
-            foreach ($escalas as $e) {
-                $rows[$this->key($e->data, $e->culto_id, $e->evento_id)] = $this->rowFromEscala($e, $funcoes->all());
-            }
-
-            // Candidatos: cultos (recorrentes por dia da semana), menos os que o grupo não escala.
-            // Escalas já criadas aparecem sempre (vieram do bloco acima).
-            $cultosSemEscala = $grupo->cultosSemEscala->pluck('id')->all();
-            foreach (Culto::where('ativo', true)->whereNotIn('id', $cultosSemEscala)->get() as $culto) {
-                $alvo = $this->diasPt[$culto->dia_semana] ?? null;
-                if ($alvo === null) {
-                    continue;
-                }
-                $d = $inicio->copy();
-                while ($d->lte($fim)) {
-                    if ((int) $d->dayOfWeek === $alvo) {
-                        $k = $this->key($d, $culto->id, null);
-                        if (! isset($rows[$k])) {
-                            $rows[$k] = $this->rowVazia($d, $culto->id, null, $culto->nome, $funcoes);
-                        }
-                    }
-                    $d->addDay();
-                }
-            }
-
-            // Candidatos: eventos do mês, se o grupo escala eventos
-            $eventos = $grupo->escala_eventos
-                ? Evento::where('ativo', true)
-                    ->whereBetween('data_evento', [$inicio->toDateString(), $fim->toDateString()])
-                    ->get()
-                : collect();
-            foreach ($eventos as $ev) {
-                $k = $this->key($ev->data_evento, null, $ev->id);
-                if (! isset($rows[$k])) {
-                    $rows[$k] = $this->rowVazia($ev->data_evento, null, $ev->id, $ev->nome, $funcoes);
-                }
-            }
+        foreach ($fontes as $fonte) {
+            $rows = $rows->merge($this->linhas($fonte, $inicio, $fim, $funcoes, true, $agregado ? $fonte->nome : null));
+        }
+        if ($agregado) {
+            // Escalas antigas feitas direto no grupo pai continuam aparecendo
+            $rows = $rows->merge($this->linhas($grupo, $inicio, $fim, $funcoes, false, $grupo->nome));
         }
 
-        $rows = $rows->sortBy(fn ($r) => $r['data'].($r['vinculo'] ?? ''))->values();
-
-        $ocupados = $grupo ? $this->ocupados($grupoId, $inicio, $fim) : [];
+        $rows = $rows->sortBy(fn ($r) => $r['data'].($r['vinculo'] ?? '').($r['grupo'] ?? ''))->values();
 
         return Inertia::render('Admin/Planejador', [
-            'editavel' => $grupoId ? $user->canManageGrupo($grupoId) : false,
-            'ocupados' => $ocupados,
+            'editavel' => $grupo && ! $agregado ? $user->canManageGrupo($grupoId) : false,
+            'agregado' => $agregado,
+            'ocupados' => $grupo ? $this->ocupados($todos->pluck('id')->all(), $inicio, $fim) : [],
             'grupos' => $grupos,
             'grupo_id' => $grupoId,
             'mes' => $inicio->format('Y-m'),
@@ -108,10 +81,69 @@ class PlanejadorController extends Controller
             'next' => $inicio->copy()->addMonth()->format('Y-m'),
             'funcoes' => $funcoes,
             'membros' => $membros,
-            'aptos' => $grupo ? (object) $this->aptos($grupo) : (object) [],
-            'historico' => $grupo ? (object) $this->resumoHistorico($grupo, $inicio) : (object) [],
+            'aptos' => $grupo && ! $agregado ? (object) $this->aptos($grupo) : (object) [],
+            'historico' => (object) $this->resumoHistorico($membros->pluck('id')->all(), $inicio),
             'rows' => $rows,
         ]);
+    }
+
+    /**
+     * Linhas da grade de um grupo no mês: as escalas que já existem e, se pedido,
+     * as datas ainda vazias dos cultos e eventos que o grupo escala.
+     */
+    private function linhas(Grupo $grupo, Carbon $inicio, Carbon $fim, $funcoes, bool $comVazias, ?string $rotulo): Collection
+    {
+        $rows = collect();
+        $prefixo = $grupo->id.'|';
+        $marcar = fn (array $row) => $row + ['grupo' => $rotulo];
+
+        $escalas = Escala::with('escalaMembros')
+            ->where('grupo_id', $grupo->id)
+            ->whereBetween('data', [$inicio->toDateString(), $fim->toDateString()])
+            ->get();
+
+        foreach ($escalas as $e) {
+            $rows[$prefixo.$this->key($e->data, $e->culto_id, $e->evento_id)] = $marcar($this->rowFromEscala($e, $funcoes->all()));
+        }
+
+        if (! $comVazias) {
+            return $rows;
+        }
+
+        // Candidatos: cultos (recorrentes por dia da semana), menos os que o grupo não escala.
+        // Escalas já criadas aparecem sempre (vieram do bloco acima).
+        $cultosSemEscala = $grupo->cultosSemEscala->pluck('id')->all();
+        foreach (Culto::where('ativo', true)->whereNotIn('id', $cultosSemEscala)->get() as $culto) {
+            $alvo = $this->diasPt[$culto->dia_semana] ?? null;
+            if ($alvo === null) {
+                continue;
+            }
+            $d = $inicio->copy();
+            while ($d->lte($fim)) {
+                if ((int) $d->dayOfWeek === $alvo) {
+                    $k = $prefixo.$this->key($d, $culto->id, null);
+                    if (! isset($rows[$k])) {
+                        $rows[$k] = $marcar($this->rowVazia($d, $culto->id, null, $culto->nome, $funcoes));
+                    }
+                }
+                $d->addDay();
+            }
+        }
+
+        // Candidatos: eventos do mês, se o grupo escala eventos
+        $eventos = $grupo->escala_eventos
+            ? Evento::where('ativo', true)
+                ->whereBetween('data_evento', [$inicio->toDateString(), $fim->toDateString()])
+                ->get()
+            : collect();
+        foreach ($eventos as $ev) {
+            $k = $prefixo.$this->key($ev->data_evento, null, $ev->id);
+            if (! isset($rows[$k])) {
+                $rows[$k] = $marcar($this->rowVazia($ev->data_evento, null, $ev->id, $ev->nome, $funcoes));
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -134,6 +166,7 @@ class PlanejadorController extends Controller
         if (! $request->user()->canManageGrupo($grupoId)) {
             abort(403);
         }
+        $this->recusarAgregador($grupoId);
 
         $grupo = Grupo::with(['funcoes:id,grupo_id,nome', 'funcoes.membros:id', 'membros:id,name'])->find($grupoId);
         $inicio = Carbon::createFromFormat('Y-m-d', $data['mes'].'-01')->startOfMonth();
@@ -171,13 +204,70 @@ class PlanejadorController extends Controller
         ]);
     }
 
-    /** Pessoas já escaladas em OUTROS grupos no mês: data => [user_id => nome do grupo]. */
-    private function ocupados(int $grupoId, Carbon $inicio, Carbon $fim): array
+    /**
+     * Lê a escala do mês colada em texto livre e devolve em quais células cada pessoa
+     * entra (não salva nada). Quem monta a grade continua sendo a tela.
+     */
+    public function lista(Request $request, InterpretadorLista $interprete): JsonResponse
+    {
+        $data = $request->validate([
+            'grupo_id' => 'required|exists:grupos,id',
+            'mes' => 'required|date_format:Y-m',
+            'texto' => 'required|string|max:6000',
+            'rows' => 'nullable|array',
+            'rows.*.data' => 'required|date_format:Y-m-d',
+            'rows.*.vinculo' => 'nullable|string',
+        ]);
+
+        $grupoId = (int) $data['grupo_id'];
+        if (! $request->user()->canManageGrupo($grupoId)) {
+            abort(403);
+        }
+        $this->recusarAgregador($grupoId);
+
+        if (! $interprete->disponivel()) {
+            return response()->json(['message' => 'A leitura de lista precisa da IA, que não está configurada neste servidor.'], 503);
+        }
+
+        $grupo = Grupo::with(['funcoes:id,grupo_id,nome', 'membros:id,name'])->find($grupoId);
+
+        $lido = $interprete->interpretar(
+            $data['texto'],
+            $data['mes'],
+            array_values($data['rows'] ?? []),
+            $grupo->funcoes->pluck('nome')->all(),
+            $grupo->membros->pluck('name', 'id')->all(),
+            $grupo->nome,
+            Grupo::where('id', '!=', $grupoId)->orderBy('nome')->pluck('nome')->all(),
+        );
+
+        if ($lido === null) {
+            return response()->json(['message' => 'A IA não conseguiu ler a lista agora. Tente de novo.'], 502);
+        }
+
+        return response()->json($lido);
+    }
+
+    private function recusarAgregador(int $grupoId): void
+    {
+        abort_if(
+            Grupo::where('grupo_pai_id', $grupoId)->exists(),
+            422,
+            'Este grupo reúne subgrupos e não tem escala própria. Escolha um dos subgrupos.',
+        );
+    }
+
+    /**
+     * Pessoas já escaladas em OUTROS grupos no mês: data => [user_id => nome do grupo].
+     *
+     * @param  int|int[]  $grupoIds  grupo(s) da grade, que não contam como "outro"
+     */
+    private function ocupados(int|array $grupoIds, Carbon $inicio, Carbon $fim): array
     {
         $ocupados = [];
 
         $outras = Escala::with(['grupo:id,nome', 'escalaMembros:id,escala_id,user_id'])
-            ->where('grupo_id', '!=', $grupoId)
+            ->whereNotIn('grupo_id', (array) $grupoIds)
             ->whereBetween('data', [$inicio->toDateString(), $fim->toDateString()])
             ->get();
 
@@ -223,9 +313,9 @@ class PlanejadorController extends Controller
     }
 
     /** Para o resumo da tela: user_id => ['recentes' => n, 'ultima' => 'Y-m-d']. */
-    private function resumoHistorico(Grupo $grupo, Carbon $inicio): array
+    private function resumoHistorico(array $membrosIds, Carbon $inicio): array
     {
-        return collect($this->historico($grupo->membros->pluck('id')->all(), $inicio))
+        return collect($this->historico($membrosIds, $inicio))
             ->map(fn ($datas) => ['recentes' => count($datas), 'ultima' => end($datas)])
             ->all();
     }
@@ -243,6 +333,7 @@ class PlanejadorController extends Controller
         if (! $user->canManageGrupo($grupoId)) {
             abort(403);
         }
+        $this->recusarAgregador($grupoId);
 
         // Ordem das colunas, para gravar "Camera, Instagram" sempre na mesma ordem
         $ordemFuncoes = Grupo::with('funcoes:id,grupo_id,nome')->find($grupoId)

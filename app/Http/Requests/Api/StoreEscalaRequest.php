@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Models\Grupo;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreEscalaRequest extends FormRequest
@@ -26,7 +27,13 @@ class StoreEscalaRequest extends FormRequest
             'data' => ['required', 'date'],
             'hora_inicio' => ['required', 'string'],
             'hora_fim' => ['required', 'string'],
-            'grupo_id' => ['required', 'integer', 'exists:grupos,id'],
+            'grupo_id' => [
+                'required', 'integer', 'exists:grupos,id',
+                // Grupo com subgrupos não tem escala própria
+                fn ($atributo, $valor, $falha) => Grupo::where('grupo_pai_id', $valor)->exists()
+                    ? $falha('Este grupo reúne subgrupos e não tem escala própria. Escolha um dos subgrupos.')
+                    : null,
+            ],
             'culto_id' => ['nullable', 'integer', 'exists:cultos,id', 'required_without:evento_id'],
             'evento_id' => ['nullable', 'integer', 'exists:eventos,id', 'prohibits:culto_id'],
             'membros' => ['nullable', 'array'],

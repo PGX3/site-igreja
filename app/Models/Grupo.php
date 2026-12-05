@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class Grupo extends Model
 {
-    protected $fillable = ['nome', 'descricao', 'tem_musicas', 'escala_eventos', 'whatsapp_apikey', 'whatsapp_phone', 'lider_id', 'created_by'];
+    protected $fillable = ['nome', 'descricao', 'tem_musicas', 'escala_eventos', 'whatsapp_apikey', 'whatsapp_phone', 'lider_id', 'grupo_pai_id', 'created_by'];
 
     protected $casts = [
         'lider_id' => 'integer',
+        'grupo_pai_id' => 'integer',
         'created_by' => 'integer',
         'tem_musicas' => 'boolean',
         'escala_eventos' => 'boolean',
@@ -18,6 +19,21 @@ class Grupo extends Model
     public function lider()
     {
         return $this->belongsTo(User::class, 'lider_id');
+    }
+
+    /**
+     * Subgrupos: um grupo pode pertencer a outro (um nível só). O subgrupo é um grupo
+     * completo, com membros, funções, cultos e escalas próprios. O vínculo com o pai
+     * serve para organizar as listas e para o líder do pai gerenciar os subgrupos.
+     */
+    public function pai()
+    {
+        return $this->belongsTo(Grupo::class, 'grupo_pai_id');
+    }
+
+    public function subgrupos()
+    {
+        return $this->hasMany(Grupo::class, 'grupo_pai_id')->orderBy('nome');
     }
 
     public function membros()

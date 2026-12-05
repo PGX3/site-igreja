@@ -38,12 +38,16 @@
              class="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
           <!-- Info -->
           <div class="p-4">
-            <p class="font-semibold text-gray-900 dark:text-white">{{ g.nome }}</p>
+            <p class="font-semibold text-gray-900 dark:text-white">
+              <span v-if="g.grupo_pai" class="text-gray-300 dark:text-slate-600 mr-1">↳</span>{{ g.nome }}
+            </p>
+            <p v-if="g.grupo_pai" class="text-[11px] text-gray-400 dark:text-slate-500">Subgrupo de {{ g.grupo_pai }}</p>
+            <p v-if="g.total_subgrupos" class="text-[11px] text-violet-600 dark:text-violet-300">Reúne {{ g.total_subgrupos }} subgrupo{{ g.total_subgrupos !== 1 ? 's' : '' }}</p>
             <p v-if="g.descricao" class="text-xs text-gray-400 dark:text-slate-500 mt-0.5">{{ g.descricao }}</p>
             <!-- Líder + contadores -->
             <div class="flex items-center justify-between mt-3">
               <span class="text-xs text-gray-500 dark:text-slate-400">
-                <span v-if="g.lider">{{ g.lider.name }}</span>
+                <span v-if="g.lider">{{ g.lider.name }}<template v-if="g.lider_herdado"> (líder de {{ g.grupo_pai }})</template></span>
                 <span v-else class="italic text-gray-300 dark:text-slate-600">Sem líder</span>
               </span>
               <div class="flex gap-2">
@@ -93,11 +97,15 @@
               <tr v-for="g in grupos" :key="g.id"
                   class="border-b border-gray-50 dark:border-slate-700/50 hover:bg-gray-50 dark:hover:bg-slate-700/50 transition">
                 <td class="px-6 py-4">
-                  <p class="font-semibold text-gray-900 dark:text-white">{{ g.nome }}</p>
+                  <p class="font-semibold text-gray-900 dark:text-white" :class="{ 'pl-5': g.grupo_pai }">
+                    <span v-if="g.grupo_pai" class="text-gray-300 dark:text-slate-600 -ml-5 mr-1">↳</span>{{ g.nome }}
+                  </p>
+                  <p v-if="g.grupo_pai" class="pl-5 text-[11px] text-gray-400 dark:text-slate-500">Subgrupo de {{ g.grupo_pai }}</p>
+                  <p v-if="g.total_subgrupos" class="text-[11px] text-violet-600 dark:text-violet-300">Reúne {{ g.total_subgrupos }} subgrupo{{ g.total_subgrupos !== 1 ? 's' : '' }}</p>
                   <p v-if="g.descricao" class="text-xs text-gray-400 dark:text-slate-500 mt-0.5 truncate max-w-[200px]">{{ g.descricao }}</p>
                 </td>
                 <td class="px-6 py-4">
-                  <span v-if="g.lider" class="text-gray-700 dark:text-slate-300">{{ g.lider.name }}</span>
+                  <span v-if="g.lider" class="text-gray-700 dark:text-slate-300">{{ g.lider.name }}<span v-if="g.lider_herdado" class="text-xs text-gray-400 dark:text-slate-500"> (líder de {{ g.grupo_pai }})</span></span>
                   <span v-else class="text-gray-300 dark:text-slate-600 italic text-xs">Sem líder</span>
                 </td>
                 <td class="px-6 py-4 text-center">
