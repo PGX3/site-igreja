@@ -125,7 +125,7 @@
       <ul v-if="excecoes.length" class="mt-5 divide-y divide-gray-100 dark:divide-slate-700/50 border border-gray-200 dark:border-slate-700 rounded-lg">
         <li v-for="e in excecoes" :key="e.id" class="flex items-start justify-between gap-3 px-4 py-3">
           <div>
-            <p class="text-sm font-semibold text-gray-900 dark:text-white capitalize">{{ dataLonga(e.data) }}</p>
+            <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ dataLonga(e.data) }}</p>
             <p class="text-xs mt-0.5" :class="e.cancelado ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'">
               {{ resumoExcecao(e) }}
             </p>
@@ -143,8 +143,8 @@
       <form @submit.prevent="salvarExcecao" class="mt-6 pt-6 border-t border-gray-100 dark:border-slate-700/50 flex flex-col gap-4">
         <div>
           <label for="excecao_data" class="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider block mb-2">Dia</label>
-          <select id="excecao_data" v-model="excecao.data"
-                  class="w-full border border-gray-300 dark:border-slate-600 rounded-lg px-4 py-3 text-sm capitalize
+          <select id="excecao_data" v-model="excecao.dia"
+                  class="w-full border border-gray-300 dark:border-slate-600 rounded-lg px-4 py-3 text-sm
                          bg-white dark:bg-slate-700 text-gray-900 dark:text-white
                          focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
             <option value="" disabled>Escolha o dia</option>
@@ -200,7 +200,7 @@
         </div>
 
         <div>
-          <button type="submit" :disabled="excecao.processing || !excecao.data"
+          <button type="submit" :disabled="excecao.processing || !excecao.dia"
                   class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-semibold shadow-sm transition disabled:opacity-50">
             {{ excecao.processing ? 'Salvando...' : 'Marcar exceção' }}
           </button>
@@ -250,10 +250,12 @@ function submit() {
 }
 
 // Exceções: dias em que o culto não acontece ou muda de dia e horário
-const excecao = useForm({ data: '', cancelado: true, nova_data: '', novo_horario: '', observacao: '' })
+// O campo se chama "dia" porque "data" é um método do useForm do Inertia: usar esse
+// nome quebra o envio. Ele vira "data" só na hora de mandar.
+const excecao = useForm({ dia: '', cancelado: true, nova_data: '', novo_horario: '', observacao: '' })
 
 function salvarExcecao() {
-  excecao.post(`/admin/cultos/${props.culto.id}/excecoes`, {
+  excecao.transform(({ dia, ...resto }) => ({ ...resto, data: dia })).post(`/admin/cultos/${props.culto.id}/excecoes`, {
     preserveScroll: true,
     onSuccess: () => excecao.reset(),
   })
@@ -265,7 +267,8 @@ function removerExcecao(e) {
 }
 
 function dataLonga(d) {
-  return new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
+  const texto = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
+  return texto.charAt(0).toUpperCase() + texto.slice(1)
 }
 
 function dataCurta(d) {
