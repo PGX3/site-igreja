@@ -17,6 +17,8 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -74,6 +76,21 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->is('api/*')) {
                 return response()->json(['message' => 'Recurso não encontrado.'], 404);
             }
+        });
+
+        // Site público: 404 com a cara do site (e não a página branca padrão do Laravel),
+        // com links para a home e as pregações. A API continua respondendo JSON.
+        $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
+            if ($response->getStatusCode() !== 404 || $request->is('api/*') || $request->expectsJson()) {
+                return $response;
+            }
+
+            return Inertia::render('NaoEncontrado', [
+                'meta' => [
+                    'title' => 'Página não encontrada · Igreja em Charqueadas',
+                    'robots' => 'noindex',
+                ],
+            ])->toResponse($request)->setStatusCode(404);
         });
 
         $exceptions->render(function (ThrottleRequestsException $e, Request $request) {

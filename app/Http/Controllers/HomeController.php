@@ -162,7 +162,12 @@ class HomeController extends Controller
 
     public function showPregacao(Pregacao $pregacao)
     {
-        abort_unless($pregacao->publicada(), 404); // rascunho (roteiro sem vídeo) não é público
+        // Rascunho (roteiro sem vídeo) não é público. Redireciona com 302, e não 301,
+        // porque o mesmo endereço passa a valer quando a pregação for publicada.
+        if (! $pregacao->publicada()) {
+            return redirect()->route('pregacoes.index');
+        }
+
         $meses = self::meses();
         $diasNomes = self::diasNomes();
 

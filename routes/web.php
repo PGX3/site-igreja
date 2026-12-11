@@ -69,7 +69,10 @@ Route::get('/fale-com-a-gente', [HomeController::class, 'faleConosco'])->name('f
 Route::get('/cultos/{culto}', [HomeController::class, 'showCulto'])->name('cultos.show');
 Route::get('/eventos/{evento}', [HomeController::class, 'showEvento'])->name('eventos.show');
 Route::get('/pregacoes', [HomeController::class, 'pregacoes'])->name('pregacoes.index');
-Route::get('/pregacoes/{pregacao}', [HomeController::class, 'showPregacao'])->name('pregacoes.show');
+// Pregação apagada: 301 para a lista, em vez de 404 (o Google ainda guarda os endereços antigos).
+Route::get('/pregacoes/{pregacao}', [HomeController::class, 'showPregacao'])
+    ->name('pregacoes.show')
+    ->missing(fn () => redirect()->route('pregacoes.index', status: 301));
 
 // Cursos / Escola bíblica via link compartilhado (sem login)
 Route::get('/c/{token}', [HomeController::class, 'cursoPublico'])->name('cursos.publico');
